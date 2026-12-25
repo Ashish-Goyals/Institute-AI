@@ -10,8 +10,14 @@ import {
   hashToken,
   signAccessToken,
   signRefreshToken,
+  verifyRefreshToken,
+  type RefreshPayload,
 } from "../../utils/tokens";
-import type { LoginInput, RegisterInstituteInput } from "./auth.schema";
+import type {
+  ChangePasswordInput,
+  LoginInput,
+  RegisterInstituteInput,
+} from "./auth.schema";
 
 export const REFRESH_COOKIE = "refreshToken";
 export const BCRYPT_ROUNDS = 12;
@@ -164,4 +170,101 @@ export const login: RequestHandler = async (req, res) => {
 
   const accessToken = await issueTokens(res, user);
   res.json({ success: true, accessToken, user: toPublicUser(user) });
+};
+
+export const refresh: RequestHandler = async (req, res) => {
+  const token: string | undefined = req.cookies?.[REFRESH_COOKIE];
+  if (!token) throw new ApiError(401, "No refresh token");
+
+  let payload: RefreshPayload;
+  try {
+    payload = verifyRefreshToken(token);
+  } catch {
+    clearRefreshCookie(res);
+    throw new ApiError(401, "Invalid refresh token");
+  }
+
+  const user = await UserModel.findById(payload.sub).select(
+    "+refreshTokenHash",
+  );
+  const tokenHash = hashToken(token);
+
+  if (
+    !user ||
+    !user.isActive ||
+    user.tokenVersion !== payload.tv ||
+    user.refreshTokenHash !== tokenHash
+  ) {
+    // A valid but OLD (already rotated) token was used → assume theft, end every session
+    if (user && user.refreshTokenHash && user.refreshTokenHash !== tokenHash) {
+      await UserModel.updateOne(
+        { _id: user._id },
+        { refreshTokenHash: null, $inc: { tokenVersion: 1 } },
+      );
+    }
+    clearRefreshCookie(res);
+    throw new ApiError(401, "Session expired, please log in again");
+  }
+
+  const accessToken = await issueTokens(res, user); // rotation: new refresh token each time
+  res.json({ success: true, accessToken });
+};
+
+export const logout: RequestHandler = async (req, res) => {
+  const token: string | undefined = req.cookies?.[REFRESH_COOKIE];
+
+  if (token) {
+    try {
+      const { sub } = verifyRefreshToken(token);
+      // Only clears the hash if THIS token is the current one
+      await UserModel.updateOne(
+        { _id: sub, refreshTokenHash: hashToken(token) },
+        { refreshTokenHash: null },
+      );
+    } catch {
+      // token already invalid, nothing to revoke
+    }
+  }
+
+  clearRefreshCookie(res);
+  res.json({ success: true, message: "Logged out" });
+};
+
+export const logoutAll: RequestHandler = async (req, res) => {
+  // tokenVersion bump kills every access and refresh token instantly
+  await UserModel.updateOne(
+    { _id: req.user!.id },
+    { refreshTokenHash: null, $inc: { tokenVersion: 1 } },
+  );
+  clearRefreshCookie(res);
+  res.json({ success: true, message: "Logged out from all sessions" });
+};
+
+export const changePassword: RequestHandler = async (req, res) => {
+  const { currentPassword, newPassword } = req.body as ChangePasswordInput;
+
+  const user = await UserModel.findById(req.user!.id).select("+password");
+  if (!user) throw new ApiError(404, "User not found");
+
+  if (!(await bcrypt.compare(currentPassword, user.password))) {
+    throw new ApiError(400, "Current password is incorrect");
+  }
+
+  user.password = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+  user.tokenVersion += 1; // every other session dies
+  await user.save();
+
+  // Keep THIS device logged in with fresh tokens
+  const accessToken = await issueTokens(res, user);
+  res.json({
+    success: true,
+    message: "Password changed. Other sessions were logged out.",
+    accessToken,
+  });
+};
+
+export const me: RequestHandler = async (req, res) => {
+  const user = await UserModel.findById(req.user!.id);
+  if (!user) throw new ApiError(404, "User not found");
+  res.json({ success: true, user: toPublicUser(user) });
 };
