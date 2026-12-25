@@ -216,10 +216,11 @@ export const logout: RequestHandler = async (req, res) => {
   if (token) {
     try {
       const { sub } = verifyRefreshToken(token);
-      // Only clears the hash if THIS token is the current one
+      // Only acts if THIS is the current refresh token (a stolen old one can't log the user out).
+      // Wiping the hash ends the refresh side; bumping tokenVersion kills the access token at once.
       await UserModel.updateOne(
         { _id: sub, refreshTokenHash: hashToken(token) },
-        { refreshTokenHash: null },
+        { refreshTokenHash: null, $inc: { tokenVersion: 1 } },
       );
     } catch {
       // token already invalid, nothing to revoke

@@ -1,4 +1,5 @@
 import { rateLimit } from "express-rate-limit";
+
 const FIFTEEN_MIN = 15 * 60 * 1000;
 
 const body = (message: string) => ({ success: false, message });
@@ -31,4 +32,13 @@ export const refreshLimiter = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: body("Too many refresh attempts."),
+});
+
+// Endpoints that run bcrypt (about 300 ms of CPU each): protects against CPU exhaustion
+export const hashingLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  limit: 60,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: body("Too many password operations. Try again later."),
 });

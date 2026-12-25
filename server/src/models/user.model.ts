@@ -42,5 +42,5 @@ const userSchema = new Schema<IUser>(
   },
   { timestamps: true },
 );
-
+userSchema.index({ institute: 1, createdAt: -1 });
 export const UserModel = model<IUser>("User", userSchema);

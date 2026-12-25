@@ -4,6 +4,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { env } from "./config/env";
 import authRoutes from "./modules/auth/auth.routes";
+import userRoutes from "./modules/users/users.routes";
 import { errorHandler } from "./middlewares/error.middleware";
 import { globalLimiter } from "./middlewares/rateLimit.middleware";
 import { ApiError } from "./utils/ApiError";
@@ -25,6 +26,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/users", userRoutes);
 
 app.use((_req, _res, next) => next(new ApiError(404, "Route not found")));
 app.use(errorHandler);
